@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f5f7fb" />
+    <meta name="description" content="Extract, verify, and track invoices in one place." />
+    <title>Ledgerly · Invoice verification</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" aria-label="Ledgerly home">
+          <span class="brand-mark">L</span>
+          <span>ledgerly<small>INVOICE CONTROL</small></span>
+        </a>
+        <div class="workspace-label">WORKSPACE</div>
+        <nav class="main-nav" aria-label="Main navigation">
+          <button class="nav-link active" data-view="dashboard"><span>◫</span> Overview</button>
+          <button class="nav-link" data-view="invoices"><span>▤</span> Invoices <span id="review-count" class="nav-count">0</span></button>
+          <button class="nav-link" data-view="reports"><span>▥</span> Reports</button>
+          <button class="nav-link manager-only" data-view="rules"><span>⚙</span> Approval rules</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="secure-note"><span>●</span><div><b>Your workspace</b><small>Data stays on this device</small></div></div>
+          <div class="profile">
+            <div class="avatar">JD</div>
+            <div class="profile-copy"><b>Jordan Davis</b><small id="role-label">Accounts officer</small></div>
+            <button id="role-toggle" class="role-toggle" aria-label="Switch account role" title="Switch account role">↕</button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumbs">Finance <span>/</span> <b id="page-breadcrumb">Overview</b></div>
+          <div class="top-actions">
+            <span class="today-label" id="today-label"></span>
+            <button class="button button-primary upload-trigger" id="header-upload">＋ Upload invoice</button>
+          </div>
+        </header>
+
+        <section class="view active" id="view-dashboard">
+          <div class="page-heading">
+            <div><p class="eyebrow">YOUR WORKSPACE</p><h1>Good morning, Jordan <span>✦</span></h1><p class="page-subtitle">A clear view of your invoice activity.</p></div>
+            <button class="button button-primary upload-trigger">＋ Upload invoice</button>
+          </div>
+          <div class="stat-grid">
+            <article class="stat-card"><div class="stat-top"><span>Invoices processed</span><span class="stat-icon blue">▤</span></div><strong id="stat-processed">0</strong><small>All time</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Needs your attention</span><span class="stat-icon amber">!</span></div><strong id="stat-review">0</strong><small>Review before approval</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Awaiting approval</span><span class="stat-icon purple">◷</span></div><strong id="stat-awaiting">0</strong><small>Above auto-approval limit</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Approved this month</span><span class="stat-icon green">✓</span></div><strong id="stat-approved">0</strong><small id="stat-approved-amount">$0.00 total</small></article>
+          </div>
+          <div class="dashboard-grid">
+            <section class="panel recent-panel">
+              <div class="panel-heading"><div><h2>Recent invoices</h2><p>Your latest processed records</p></div><button class="text-button" data-go="invoices">View all →</button></div>
+              <div id="recent-list" class="invoice-list"></div>
+            </section>
+            <aside class="panel attention-panel">
+              <div class="panel-heading"><div><h2>Needs attention</h2><p>Items that may need a closer look</p></div></div>
+              <div id="attention-list" class="attention-list"></div>
+            </aside>
+          </div>
+          <section class="panel how-panel">
+            <div class="how-icon">✦</div><div><h2>Let the busywork take care of itself</h2><p>Upload an invoice and Ledgerly reads the details, checks for duplicates, and applies your approval rules. You’ll only need to step in when something needs a second look.</p></div><button class="text-button" data-go="invoices">Explore invoices →</button>
+          </section>
+        </section>
+
+        <section class="view" id="view-invoices">
+          <div class="page-heading">
+            <div><p class="eyebrow">INVOICE WORKSPACE</p><h1>Invoices</h1><p class="page-subtitle">Review extracted details and track every invoice.</p></div>
+            <button class="button button-primary upload-trigger">＋ Upload invoice</button>
+          </div>
+          <div class="panel invoice-panel">
+            <div class="table-toolbar">
+              <div class="filter-tabs" role="group" aria-label="Filter invoices">
+                <button class="filter-tab active" data-filter="all">All <span id="filter-all-count">0</span></button>
+                <button class="filter-tab" data-filter="needs_review">Needs review <span id="filter-review-count">0</span></button>
+                <button class="filter-tab" data-filter="awaiting_approval">Awaiting approval <span id="filter-awaiting-count">0</span></button>
+                <button class="filter-tab" data-filter="approved">Approved <span id="filter-approved-count">0</span></button>
+              </div>
+              <label class="search-box"><span>⌕</span><input id="invoice-search" type="search" placeholder="Search supplier or invoice" aria-label="Search invoices" /></label>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>SUPPLIER</th><th>INVOICE</th><th>DATE</th><th>AMOUNT</th><th>STATUS</th><th></th></tr></thead>
+                <tbody id="invoice-table"></tbody>
+              </table>
+              <div id="empty-invoices" class="empty-state"><div>▤</div><h3>No invoices yet</h3><p>Upload a photo or PDF and we’ll fill in the details for you.</p><button class="button button-primary upload-trigger">＋ Upload your first invoice</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-reports">
+          <div class="page-heading"><div><p class="eyebrow">FINANCE INSIGHTS</p><h1>Reports</h1><p class="page-subtitle">A summary of invoice activity across your workspace.</p></div><button id="export-report" class="button button-secondary">↓ Export CSV</button></div>
+          <div class="stat-grid report-stats">
+            <article class="stat-card"><div class="stat-top"><span>Total invoice value</span><span class="stat-icon blue">$</span></div><strong id="report-value">$0.00</strong><small>Processed invoices</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Approved</span><span class="stat-icon green">✓</span></div><strong id="report-approved">0</strong><small>Ready for payment</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Flagged for review</span><span class="stat-icon amber">!</span></div><strong id="report-flagged">0</strong><small>Potential errors or duplicates</small></article>
+          </div>
+          <section class="panel report-panel"><div class="panel-heading"><div><h2>Invoice register</h2><p>Download a CSV copy for your records.</p></div></div><div id="report-list" class="report-list"></div></section>
+        </section>
+
+        <section class="view manager-only" id="view-rules">
+          <div class="page-heading"><div><p class="eyebrow">MANAGER WORKSPACE</p><h1>Approval rules</h1><p class="page-subtitle">Set the amount officers can approve automatically.</p></div></div>
+          <section class="panel rules-panel">
+            <div class="rules-icon">⚙</div><h2>Auto-approval limit</h2><p>Invoices with complete, verified details at or below this amount are approved automatically. Higher-value invoices wait for a manager.</p>
+            <form id="rules-form"><label for="auto-approve-limit">Maximum amount to auto-approve</label><div class="money-input"><span>$</span><input id="auto-approve-limit" name="limit" type="number" min="0" step="0.01" required /><span>USD</span></div><button class="button button-primary" type="submit">Save approval rule</button><span id="rules-saved" class="save-message" aria-live="polite"></span></form>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <input id="file-input" type="file" accept="image/*,application/pdf,.pdf" hidden />
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <dialog id="review-dialog" class="review-dialog">
+      <form method="dialog" class="dialog-close-form"><button class="dialog-close" aria-label="Close">×</button></form>
+      <div id="dialog-content"></div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
