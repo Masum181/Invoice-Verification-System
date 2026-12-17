@@ -207,9 +207,15 @@ async function showDocument(id, file = null) {
   if (documentUrl) URL.revokeObjectURL(documentUrl);
   documentUrl = URL.createObjectURL(attachment.blob);
   if (attachment.type.startsWith('image/')) {
-    target.innerHTML = `<img src="${documentUrl}" alt="Invoice source document">`;
+    const image = document.createElement('img');
+    image.src = documentUrl;
+    image.alt = 'Invoice source document';
+    target.replaceChildren(image);
   } else if (attachment.type === 'application/pdf' || /\.pdf$/i.test(attachment.name)) {
-    target.innerHTML = `<iframe title="Invoice PDF" src="${documentUrl}"></iframe>`;
+    const preview = document.createElement('iframe');
+    preview.title = 'Invoice PDF';
+    preview.src = documentUrl;
+    target.replaceChildren(preview);
   } else {
     target.innerHTML = '<div class="document-placeholder"><b>▤</b>Document preview unavailable</div>';
   }
