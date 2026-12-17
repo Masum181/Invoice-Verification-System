@@ -40,7 +40,6 @@ let activeFilter = 'all';
 let pendingUpload = null;
 let workerPromise;
 let toastTimer;
-let documentUrl;
 
 function saveInvoices() {
   localStorage.setItem(INVOICES_KEY, JSON.stringify(invoices));
@@ -100,11 +99,18 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date);
 }
 
+function summarizeAmounts(records) {
+  const currencies = [...new Set(records.map((invoice) => invoice.currency || 'USD'))];
+  if (currencies.length > 1) return 'Multiple currencies';
+  const total = records.reduce((sum, invoice) => sum + (Number(invoice.amount) || 0), 0);
+  return formatCurrency(total, currencies[0] || 'USD');
+}
+
 function setRole(nextRole) {
   role = nextRole;
   localStorage.setItem(ROLE_KEY, role);
   const isManager = role === 'manager';
-  $('#role-label').textContent = isManager ? 'Manager' : 'Accounts officer';
+  $('#role-label').textContent = isManager ? 'Manager (demo)' : 'Accounts officer (demo)';
   $$('.manager-only').forEach((element) => element.classList.toggle('hidden', !isManager));
   if (!isManager && $('#view-rules').classList.contains('active')) setView('dashboard');
   if ($('#view-rules').classList.contains('active') && isManager) {
@@ -127,14 +133,16 @@ function statusMarkup(status) {
 function renderDashboard() {
   const now = new Date();
   const approvedThisMonth = invoices.filter((invoice) => {
-    const created = new Date(invoice.createdAt);
-    return invoice.status === 'approved' && created.getMonth() === now.getMonth() && created.getFullYear() === now.getFullYear();
+    const approvalDate = invoice.approvedAt || (invoice.status === 'approved' ? invoice.createdAt : null);
+    if (!approvalDate) return false;
+    const approvedAt = new Date(approvalDate);
+    return invoice.status === 'approved' && approvedAt.getMonth() === now.getMonth() && approvedAt.getFullYear() === now.getFullYear();
   });
   $('#stat-processed').textContent = invoices.length;
   $('#stat-review').textContent = invoices.filter((invoice) => invoice.status === 'needs_review').length;
   $('#stat-awaiting').textContent = invoices.filter((invoice) => invoice.status === 'awaiting_approval').length;
   $('#stat-approved').textContent = approvedThisMonth.length;
-  $('#stat-approved-amount').textContent = `${formatCurrency(approvedThisMonth.reduce((sum, invoice) => sum + (Number(invoice.amount) || 0), 0))} total`;
+  $('#stat-approved-amount').textContent = `${summarizeAmounts(approvedThisMonth)} total`;
   $('#review-count').textContent = invoices.filter((invoice) => invoice.status === 'needs_review').length;
 
   const recent = sortedInvoices().slice(0, 5);
@@ -172,10 +180,10 @@ function renderInvoices() {
 }
 
 function renderReport() {
-  const total = invoices.reduce((sum, invoice) => sum + (Number(invoice.amount) || 0), 0);
+  const billable = invoices.filter((invoice) => invoice.status !== 'rejected');
   const approved = invoices.filter((invoice) => invoice.status === 'approved');
   const flagged = invoices.filter((invoice) => invoice.status === 'needs_review');
-  $('#report-value').textContent = formatCurrency(total);
+  $('#report-value').textContent = summarizeAmounts(billable);
   $('#report-approved').textContent = approved.length;
   $('#report-flagged').textContent = flagged.length;
   const rows = sortedInvoices();
@@ -192,8 +200,6 @@ function render() {
 function closeDialog() {
   $('#review-dialog').close();
   $('#dialog-content').innerHTML = '';
-  if (documentUrl) URL.revokeObjectURL(documentUrl);
-  documentUrl = null;
 }
 
 async function showDocument(id, file = null) {
@@ -204,20 +210,28 @@ async function showDocument(id, file = null) {
     target.innerHTML = '<div class="document-placeholder"><b>▧</b>Original document not available</div>';
     return;
   }
-  if (documentUrl) URL.revokeObjectURL(documentUrl);
-  documentUrl = URL.createObjectURL(attachment.blob);
-  if (attachment.type.startsWith('image/')) {
-    const image = document.createElement('img');
-    image.src = documentUrl;
-    image.alt = 'Invoice source document';
-    target.replaceChildren(image);
-  } else if (attachment.type === 'application/pdf' || /\.pdf$/i.test(attachment.name)) {
-    const preview = document.createElement('iframe');
-    preview.title = 'Invoice PDF';
-    preview.src = documentUrl;
-    target.replaceChildren(preview);
-  } else {
-    target.innerHTML = '<div class="document-placeholder"><b>▤</b>Document preview unavailable</div>';
+  try {
+    let canvas;
+    if (attachment.type.startsWith('image/')) {
+      canvas = await imageCanvas(attachment.blob, 1800, 2400);
+    } else if (attachment.type === 'application/pdf' || /\.pdf$/i.test(attachment.name)) {
+      const pdf = await pdfjs.getDocument({ data: await attachment.blob.arrayBuffer() }).promise;
+      const page = await pdf.getPage(1);
+      const initialViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(1.5, 1200 / initialViewport.width, 1800 / initialViewport.height);
+      const viewport = page.getViewport({ scale });
+      canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      await pdf.destroy();
+    } else {
+      target.innerHTML = '<div class="document-placeholder"><b>▤</b>Document preview unavailable</div>';
+      return;
+    }
+    target.replaceChildren(canvas);
+  } catch {
+    target.innerHTML = '<div class="document-placeholder"><b>▧</b>Document preview unavailable</div>';
   }
 }
 
@@ -339,6 +353,17 @@ async function getOCRWorker() {
   return workerPromise;
 }
 
+async function imageCanvas(blob, maxWidth, maxHeight) {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, maxWidth / bitmap.width, maxHeight / bitmap.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas;
+}
+
 async function readPDF(file) {
   const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   const pageCount = Math.min(pdf.numPages, MAX_PDF_PAGES);
@@ -347,38 +372,48 @@ async function readPDF(file) {
   for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
     const page = await pdf.getPage(pageNumber);
     const content = await page.getTextContent();
-    const pageText = content.items.map((item) => item.str).join(' ');
+    const pageText = content.items.map((item) => `${item.str}${item.hasEOL ? '\n' : ' '}`).join('');
     text += `${pageText}\n`;
     pages.push({ page, pageNumber, pageText });
   }
   if (pdf.numPages > MAX_PDF_PAGES) {
     showToast(`Only the first ${MAX_PDF_PAGES} PDF pages were scanned.`);
   }
-  if (text.trim().length > 45) return text;
+  if (text.trim().length > 45) return { text, confidence: null };
   updateProgress('Scanning PDF pages…', 0.2);
   const worker = await getOCRWorker();
   let recognized = '';
+  let confidenceTotal = 0;
+  let confidenceCount = 0;
   for (const { page, pageNumber } of pages) {
     updateProgress(`Scanning PDF page ${pageNumber} of ${pageCount}…`, 0.25 + (pageNumber / pageCount) * 0.65);
     const initialViewport = page.getViewport({ scale: 1 });
-    const scale = Math.min(1.7, 2400 / initialViewport.width);
+    const scale = Math.min(1.7, 2400 / initialViewport.width, 3000 / initialViewport.height);
     const viewport = page.getViewport({ scale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
     await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
-    recognized += `${(await worker.recognize(canvas)).data.text}\n`;
+    const result = await worker.recognize(canvas);
+    recognized += `${result.data.text}\n`;
+    if (Number.isFinite(result.data.confidence)) {
+      confidenceTotal += result.data.confidence;
+      confidenceCount += 1;
+    }
     canvas.width = 0;
     canvas.height = 0;
   }
-  return `${text}\n${recognized}`;
+  return {
+    text: `${text}\n${recognized}`,
+    confidence: confidenceCount ? confidenceTotal / confidenceCount : null,
+  };
 }
 
 async function readImage(file) {
   const worker = await getOCRWorker();
   updateProgress('Reading invoice text…', 0.35);
-  const result = await worker.recognize(file);
-  return result.data.text;
+  const result = await worker.recognize(await imageCanvas(file, 2400, 3000));
+  return { text: result.data.text, confidence: result.data.confidence };
 }
 
 async function handleUpload(file) {
@@ -394,11 +429,11 @@ async function handleUpload(file) {
   }
   showUploadProgress(file.name);
   try {
-    const text = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+    const { text, confidence } = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
       ? await readPDF(file)
       : await readImage(file);
     const invoice = createInvoice(extractInvoiceFields(text), {
-      invoices, autoApproveLimit: rules.autoApproveLimit, fileName: file.name, fileType: file.type,
+      invoices, autoApproveLimit: rules.autoApproveLimit, fileName: file.name, fileType: file.type, confidence,
     });
     if (invoice.status !== 'needs_review') {
       await saveAttachment(invoice.id, file);
@@ -473,22 +508,12 @@ $('#attention-list').addEventListener('click', (event) => {
 $('#review-dialog').addEventListener('click', (event) => {
   if (event.target === $('#review-dialog')) closeDialog();
 });
-$('#review-dialog').addEventListener('close', () => {
-  if (documentUrl) URL.revokeObjectURL(documentUrl);
-  documentUrl = null;
-});
 $('#rules-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const limit = Number($('#auto-approve-limit').value);
   if (!Number.isFinite(limit) || limit < 0) return;
   rules.autoApproveLimit = limit;
   saveRules();
-  invoices = invoices.map((invoice) => {
-    if (invoice.status !== 'awaiting_approval') return invoice;
-    return updateInvoice(invoice, invoice, { invoices, autoApproveLimit: limit });
-  });
-  saveInvoices();
-  render();
   $('#rules-saved').textContent = 'Saved';
   setTimeout(() => { $('#rules-saved').textContent = ''; }, 2500);
 });

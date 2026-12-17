@@ -2,8 +2,11 @@ const FIELD_LABELS = {
   vendor: /(?:supplier|vendor|billed\s+by|invoice\s+from|from)\s*[:#-]\s*([^\n]+)/i,
   invoiceNumber: /(?:invoice\s*(?:number|no\.?|#)|inv\s*(?:no\.?|#))\s*[:#-]?\s*([A-Z0-9][A-Z0-9/-]*)/i,
   invoiceDate: /(?:invoice\s*)?date\s*[:#-]?\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})/i,
-  amount: /\b(?:grand\s+total|amount\s+due|total\s+due|invoice\s+total|total\s+amount|total)\s*[:#-]?\s*((?:USD|EUR|GBP|CAD|AUD)?\s*[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/i,
 };
+const AMOUNT_LABELS = [
+  /(?:grand\s+total|amount\s+due|total\s+due|invoice\s+total|total\s+amount)\s*[:#-]?\s*((?:USD|EUR|GBP|CAD|AUD)?\s*[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/i,
+  /(?:^|\n)\s*total\s*[:#-]?\s*((?:USD|EUR|GBP|CAD|AUD)?\s*[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/im,
+];
 
 function normalizeDate(value) {
   if (!value) return '';
@@ -23,7 +26,7 @@ function normalizeVendor(value) {
 export function extractInvoiceFields(text) {
   const source = String(text ?? '').replace(/\r/g, '');
   const read = (field) => source.match(FIELD_LABELS[field])?.[1]?.trim() ?? '';
-  const rawAmount = read('amount');
+  const rawAmount = AMOUNT_LABELS.map((pattern) => source.match(pattern)?.[1]?.trim()).find(Boolean) ?? '';
   const currencySymbol = rawAmount.match(/[$€£]/)?.[0];
   const currencyCode = rawAmount.match(/\b(USD|EUR|GBP|CAD|AUD)\b/i)?.[1]?.toUpperCase();
   const amount = rawAmount ? Number(rawAmount.replace(/[^0-9.]/g, '')) : null;
@@ -74,7 +77,7 @@ export function validateInvoice(fields, invoices = [], excludeId = null) {
 
 export function createInvoice(fields, options = {}) {
   const {
-    invoices = [], autoApproveLimit = 500, fileName = '', fileType = '', id = crypto.randomUUID(),
+    invoices = [], autoApproveLimit = 500, fileName = '', fileType = '', id = crypto.randomUUID(), confidence = null,
   } = options;
   const normalized = {
     vendor: String(fields.vendor ?? '').trim(),
@@ -83,17 +86,24 @@ export function createInvoice(fields, options = {}) {
     amount: fields.amount === '' || fields.amount == null ? null : Number(fields.amount),
     currency: String(fields.currency ?? ''),
   };
-  const { issues, duplicate } = validateInvoice(normalized, invoices);
+  const { issues: fieldIssues, duplicate } = validateInvoice(normalized, invoices);
+  const issues = [...fieldIssues];
+  if (Number.isFinite(confidence) && confidence < 65) issues.push('OCR confidence is low');
   const status = issues.length
     ? 'needs_review'
-    : normalized.amount <= autoApproveLimit ? 'approved' : 'awaiting_approval';
+    : normalized.amount <= autoApproveLimit && (!normalized.currency || normalized.currency === 'USD')
+      ? 'approved' : 'awaiting_approval';
+  const createdAt = new Date().toISOString();
 
   return {
     id,
     ...normalized,
     fileName,
     fileType,
-    createdAt: new Date().toISOString(),
+    ocrConfidence: Number.isFinite(confidence) ? confidence : null,
+    createdAt,
+    approvedAt: status === 'approved' ? createdAt : null,
+    requiresApproval: status === 'awaiting_approval',
     status,
     issues,
     duplicateOf: duplicate?.id ?? null,
@@ -111,10 +121,19 @@ export function updateInvoice(invoice, fields, options = {}) {
     currency: String(fields.currency ?? ''),
   };
   const { issues, duplicate } = validateInvoice(normalized, invoices, invoice.id);
+  const requiresApproval = Boolean(invoice.requiresApproval || invoice.status === 'awaiting_approval');
   const status = issues.length
     ? 'needs_review'
-    : normalized.amount <= autoApproveLimit ? 'approved' : 'awaiting_approval';
-  return { ...normalized, status, issues, duplicateOf: duplicate?.id ?? null };
+    : requiresApproval || (normalized.currency && normalized.currency !== 'USD') ? 'awaiting_approval'
+      : normalized.amount <= autoApproveLimit ? 'approved' : 'awaiting_approval';
+  return {
+    ...normalized,
+    status,
+    approvedAt: status === 'approved' ? invoice.approvedAt ?? new Date().toISOString() : null,
+    requiresApproval: requiresApproval || status === 'awaiting_approval',
+    issues,
+    duplicateOf: duplicate?.id ?? null,
+  };
 }
 
 export function formatCurrency(amount, currency = 'USD') {

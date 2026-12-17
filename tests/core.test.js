@@ -32,6 +32,18 @@ test('reads currency codes and avoids treating subtotals as invoice totals', () 
 Invoice No: NW/23
 Date: 2026-04-05
 Subtotal: $60.00
+Tax Total: $20.00
+Grand Total: $100.00`);
+  assert.equal(fields.amount, 100);
+  assert.equal(fields.currency, 'USD');
+});
+
+test('uses a standalone total when no explicit invoice total is present', () => {
+  const fields = extractInvoiceFields(`Vendor: Northwind
+Invoice No: NW/23
+Date: 2026-04-05
+Subtotal: $60.00
+Tax Total: $20.00
 Total: CAD 79.50`);
   assert.equal(fields.amount, 79.5);
   assert.equal(fields.currency, 'CAD');
@@ -48,6 +60,7 @@ test('creates an approved invoice only when all checks pass and it is within the
     vendor: 'Acme Supplies', invoiceNumber: 'AC-104', invoiceDate: '2026-04-15', amount: 125, currency: 'USD',
   }, { id: 'one', autoApproveLimit: 200 });
   assert.equal(invoice.status, 'approved');
+  assert.ok(invoice.approvedAt);
   assert.deepEqual(invoice.issues, []);
 });
 
@@ -57,7 +70,33 @@ test('routes high-value invoices to approval and incomplete invoices to review',
   }, { id: 'two', autoApproveLimit: 200 });
   const incomplete = createInvoice({ vendor: 'Acme Supplies' }, { id: 'three' });
   assert.equal(complete.status, 'awaiting_approval');
+  assert.equal(complete.requiresApproval, true);
   assert.equal(incomplete.status, 'needs_review');
+});
+
+test('keeps an escalated invoice in manager approval after edits or rule changes', () => {
+  const invoice = createInvoice({
+    vendor: 'Acme Supplies', invoiceNumber: 'AC-106', invoiceDate: '2026-04-15', amount: 250, currency: 'USD',
+  }, { id: 'four', autoApproveLimit: 200 });
+  const edited = updateInvoice(invoice, { ...invoice, amount: 100 }, { invoices: [invoice], autoApproveLimit: 500 });
+  assert.equal(edited.status, 'awaiting_approval');
+  assert.equal(edited.requiresApproval, true);
+});
+
+test('requires manager approval for foreign-currency invoices', () => {
+  const invoice = createInvoice({
+    vendor: 'Acme Supplies', invoiceNumber: 'AC-108', invoiceDate: '2026-04-15', amount: 125, currency: 'EUR',
+  }, { id: 'six', autoApproveLimit: 200 });
+  assert.equal(invoice.status, 'awaiting_approval');
+  assert.equal(invoice.requiresApproval, true);
+});
+
+test('flags low-confidence OCR for a human check before approval', () => {
+  const invoice = createInvoice({
+    vendor: 'Acme Supplies', invoiceNumber: 'AC-107', invoiceDate: '2026-04-15', amount: 125, currency: 'USD',
+  }, { id: 'five', confidence: 42 });
+  assert.equal(invoice.status, 'needs_review');
+  assert.ok(invoice.issues.includes('OCR confidence is low'));
 });
 
 test('detects an existing supplier and invoice number regardless of capitalization', () => {
